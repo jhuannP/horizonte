@@ -1,0 +1,278 @@
+const $=q=>document.querySelector(q),root=$('#root'),dlg=$('#panel')
+const esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]))
+const ic=(n,z=18)=>'<svg aria-hidden="true" viewBox="0 0 24 24" width="'+z+'" height="'+z+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+icons[n]+'</svg>'
+const safe=v=>/^https?:\/\//i.test(v)?esc(v):''
+const amt=(v,c=0)=>v==null?'A confirmar':'R$ '+Number(v).toLocaleString('pt-BR',{minimumFractionDigits:c,maximumFractionDigits:c})
+const cash=v=>amt(v,2),wage=(j,full=false)=>!j.max?'A confirmar':((j.min&&j.min!==j.max)?amt(j.min,full?2:0)+' a ':'')+amt(j.max,full?2:0)
+const plain=v=>String(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+const spTime=()=>new Date().toLocaleString('sv-SE',{timeZone:'America/Sao_Paulo'}).replace(' ','T')
+const today=()=>spTime().slice(0,10)
+const dt=(v,y=true)=>v?v.slice(0,10).split('-').slice(y?0:1).reverse().join('/'):'A confirmar'
+const dateLong=(v)=>new Date(v.slice(0,10)+'T12:00:00').toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'})
+const months='jan fev mar abr mai jun jul ago set out nov dez'.split(' ')
+const short=v=>v?Number(v.slice(8,10))+' '+months[Number(v.slice(5,7))-1]+' '+v.slice(0,4):'A confirmar'
+const timed=v=>v?.length>10?' · '+v.slice(11,16):''
+const bt=(act,txt,icon='',cl='',id='',extra='')=>'<button type="button" class="'+cl+'" data-act="'+act+'" data-id="'+esc(id)+'" '+extra+'>'+(icon?ic(icon):'')+txt+'</button>'
+const link=(url,label,cl='')=>safe(url)?'<a class="'+cl+'" href="'+safe(url)+'" rel="noopener noreferrer" target="_blank">'+label+ic('ArrowUpRight',16)+'</a>':''
+const dot=(s,c='')=>'<span class="badge '+c+'">'+esc(s)+'</span>'
+const nav=[['home','Visão geral','LayoutDashboard'],['jobs','Concursos','Landmark'],['track','Inscrições','ListChecks'],['courses','Graduações','GraduationCap'],['market','Mercado','ChartNoAxesColumn'],['plan','Meu plano','Map'],['alerts','Alertas','Bell'],['settings','Preferências','Settings2']]
+const statuses=['Não informado','Não inscrito','Tenho interesse','Inscrito','Prova feita','Aprovado','Convocado','Não aprovado','Descartado']
+const options=(list,val)=>list.map(v=>'<option '+(val===v?'selected':'')+'>'+esc(v)+'</option>').join('')
+const opt=(name,list,val)=>'<select name="'+name+'">'+options(list,val)+'</select>'
+const initial={jobs:['Todos os vínculos','Requisitos','Abertas e futuras','Acima de R$ 2.500','Prioridade'],track:['Todas as etapas'],courses:['Somente EaD','Todas as áreas','Qualquer valor','Recomendação']}
+let state,data,pg,toastTimer,query='',filters={},saving=false
+const goal=()=>state.settings.target||6000,budget=()=>state.settings.limit||300
+const mark=j=>state.marks[j.id]||{},status=j=>mark(j).status||statuses[0],fav=j=>!!mark(j).fav
+const added=k=>state.custom.filter(v=>v.kind===k)
+const jobs=()=>[...data.jobs,...added('job')],courses=()=>[...data.courses,...added('course')]
+const grades=['Compatível','Verificar','Futuro','Incompatível']
+const flags=['green','yellow','muted','red']
+const openStatus=j=>j.suspended?'Suspenso':j.end&&spTime()>(j.end.length===10?j.end+'T23:59':j.end)+':59'?'Encerrado':j.start&&spTime()<j.start?'Em breve':'Aberto'
+const above=j=>!j.max||j.max>2500
+const active=j=>['Aberto','Em breve'].includes(openStatus(j))
+const compatible=j=>active(j)&&j.fit==='Compatível'&&status(j)!=='Descartado'
+const tracked=j=>statuses.slice(3,8).includes(status(j))
+const chosen=()=>courses().filter(j=>mark(j).compare)
+const score=j=>(active(j)?0:200)+(status(j)==='Descartado'?90:0)+(fav(j)?-60:0)+Math.max(0,grades.indexOf(j.fit))*10+(j.max>=goal()?-5:0)+(j.regime==='Militar'?6:0)
+function notify(s){let t=$('#toast');(dlg.open?dlg:document.body).append(t);t.textContent=s;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),3900)}
+const storageKey='horizonte:registros:v1'
+function readState(){
+ const saved=localStorage.getItem(storageKey)
+ return saved?JSON.parse(saved):{version:0,marks:{},custom:[],settings:{},goals:[],notes:''}
+}
+let cache,timeFetched=0
+async function getData(force=false){
+ if(!cache||force||Date.now()-timeFetched>900000){
+  const r=await fetch('catalogo.json',{cache:'no-cache'})
+  if(!r.ok)throw Error('Falha ao obter o catálogo')
+  cache=await r.json();timeFetched=Date.now()
+ }
+ return {catalog:cache,state:readState()}
+}
+async function save(fn,msg='Salvo neste navegador',cb=()=>{}){
+ if(saving)return
+ saving=true
+ try{
+  const current=readState()
+  if(current.version!==state.version){state=current;render();notify('Outra aba salvou mudanças. Confira e tente de novo.');return}
+  const next=structuredClone(state)
+  fn(next)
+  next.version=state.version+1
+  localStorage.setItem(storageKey,JSON.stringify(next))
+  state=next;render();cb();notify(msg)
+ }catch{notify('Falha ao salvar. Verifique o espaço e as permissões deste navegador.')}finally{saving=false}
+}
+function importedState(raw){
+ const obj=v=>!!v&&typeof v==='object'&&!Array.isArray(v)
+ const validId=id=>typeof id==='string'&&/^[A-Za-z0-9-]{1,90}$/.test(id)&&!(id in Object.prototype)
+ const str=(v,n=100000)=>{if(typeof v!=='string'||v.length>n)throw Error();return v}
+ const num=(v,m)=>{if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>m)throw Error();return v}
+ const date=v=>{if(!/^\d{4}-\d\d-\d\d$/.test(str(v,10)))throw Error();return v}
+ const r=raw.state
+ if(!obj(r)||!obj(r.marks)||!Array.isArray(r.goals)||!Array.isArray(r.custom)||!obj(r.settings))throw Error()
+ let out={goals:r.goals.map(g=>({text:str(g.text,500),done:g.done===true})),marks:{},custom:[],notes:str(r.notes),settings:{}}
+ for(const k of ['target','limit'])if(r.settings[k])out.settings[k]=num(r.settings[k],1000000)
+ if(r.settings.read)out.settings.read=date(r.settings.read)
+ if(r.settings.credentials)out.settings.credentials=str(r.settings.credentials)
+ for(const [id,m] of Object.entries(r.marks)){
+  if(!validId(id)||!obj(m))throw Error()
+  const v={fav:m.fav===true,compare:m.compare===true}
+  for(const k of ['notes','fee','status','updated'])if(m[k]!=null)v[k]=str(m[k])
+  out.marks[id]=v
+ }
+ for(const item of r.custom){
+  if(!validId(item.id)||!item.id.startsWith('manual-')||!['job','course'].includes(item.kind)||!item.title||!item.org)throw Error()
+  let j={}
+  for(const k of ['id','kind','title','org','place','regime','fit','hours','places','ref','mode','degree','field','url','apply','req','work','action','period'])if(item[k]!=null)j[k]=str(item[k])
+  for(const k of ['max','min','price','semesters','fee'])if(item[k]!=null)j[k]=num(item[k],1000000000)
+  for(const k of ['checked','start','end','test'])j[k]=item[k]?date(item[k]):''
+  if(j.kind==='job'&&(!j.end||!j.regime||!grades.includes(j.fit)))throw Error()
+  if([j.url,j.apply].some(s=>s&&!safe(s)))throw Error()
+  out.custom.push(j)
+ }
+ if(Array.isArray(raw.formation)&&raw.formation.length<=20)out.formation=raw.formation.map(row=>{
+  if(!Array.isArray(row)||row.length!==3)throw Error()
+  return row.map(v=>str(v,1600))
+ })
+ if(raw.degree&&obj(raw.degree))out.degree={title:str(raw.degree.title,120),credits:str(raw.degree.credits,120),extra:str(raw.degree.extra,120),percent:num(raw.degree.percent,100)}
+ return out
+}
+let pendingImport
+document.addEventListener('change',async e=>{
+ if(e.target.id!=='backupFile')return
+ const file=e.target.files[0];if(!file)return
+ e.target.value=''
+ try{
+  if(file.size>5000000)throw Error()
+  pendingImport=importedState(JSON.parse(await file.text()))
+  show('Restaurar registros?','<p>O arquivo contém '+Object.keys(pendingImport.marks).length+' acompanhamentos, '+pendingImport.goals.length+' metas e '+pendingImport.custom.length+' cadastros manuais.</p><p>Ao confirmar, os registros e as preferências deste navegador serão substituídos. O catálogo público permanecerá igual.</p><div class="inline">'+bt('backup','Salvar cópia atual','Download','border')+bt('confirmImport','Substituir registros','Check','primary')+'</div>')
+ }catch{pendingImport=null;notify('Arquivo inválido. Selecione uma cópia JSON exportada pelo Horizonte.')}
+})
+function go(k,f=null){if(dlg.open)dlg.close();if(f)filters[k]=f;query='';location.hash=k;render();window.scrollTo(0,0)}
+function brand(){return '<img src="logo.svg" alt="" width="37" height="37">Horizonte'}
+function render(){
+ pg=nav.find(n=>n[0]===location.hash.slice(1))?.[0]||'home'
+ let last=data.runs[0],unread=(state.settings.read||'')!==last.day
+ root.innerHTML='<aside><div class="brand">'+brand()+'</div><nav>'+nav.map(([k,s,i],n)=>(n===3?'<small>Desenvolvimento</small>':n===6?'<small>Sistema</small>':'')+'<a href="#'+k+'" class="'+(pg===k?'active':'')+'">'+ic(i,19)+s+(k==='alerts'&&unread?'<i class="pin"></i>':'')+'</a>').join('')+'</nav><div class="foot"><div class="avatar">SP</div><div><b>Horizonte</b><span>Neste navegador</span></div></div></aside><div class="shade" data-act="menu"></div><main><header>'+bt('menu','','Menu','square mobile','','aria-label="Menu"')+'<h1>'+nav.find(n=>n[0]===pg)[1]+'</h1><div class="actions"><span class="today">'+ic('CalendarDays',17)+dateLong(today())+'</span>'+bt('search','','Search','square','','aria-label="Pesquisar" title="Pesquisar"')+bt('alerts',unread?'<i class="pin"></i>':'','Bell','square','','aria-label="Alertas"')+bt('add','<span>Adicionar</span>','Plus','primary','','aria-label="Adicionar"')+'</div></header><div class="content">'+({home,jobs:jobPage,track:jobPage,courses:coursePage,market,plan,alerts,settings}[pg]())+'</div></main>'
+ results()
+}
+function home(){
+ let all=jobs().filter(above),eligible=all.filter(compatible),ops=all.filter(x=>openStatus(x)==='Aberto'),a=all.filter(tracked)
+ let list=all.filter(x=>active(x)&&status(x)!=='Descartado').sort((a,b)=>score(a)-score(b))
+ let best=list.find(compatible), c=courses().filter(x=>x.mode==='EaD'&&x.price!=null&&x.price<=budget()&&!x.closed)
+ return '<section class="banner"><div><div class="eyebrow"><i></i> Meta de renda mensal</div><div class="salary">'+amt(goal())+' <em>/ mês</em></div><p>'+(eligible.filter(x=>x.max>=goal()).length?eligible.filter(x=>x.max>=goal()).length+' '+(eligible.filter(x=>x.max>=goal()).length===1?'oportunidade compatível atinge':'oportunidades compatíveis atingem')+' sua meta.':'Nenhum edital compatível atinge a meta hoje.')+'</p>'+bt(best?'open':'jobs',(best?'Ver '+esc(best.org)+' · '+amt(best.max):'Explorar concursos')+ic('ArrowRight',16),'','heroBtn',best?.id)+'</div></section>'+
+ '<div class="stats">'+[['jobs','Landmark',ops.length,'Opções abertas','teal'],['eligible','CircleCheckBig',eligible.length,'Compatíveis','blue'],['track','ListChecks',a.length,'Inscrições feitas','gold'],['courses','GraduationCap',c.length,'EaD no orçamento','violet']].map(([k,i,n,s,c])=>bt(k,'<i class="ico '+c+'">'+ic(i,22)+'</i><div><strong>'+n+'</strong><span>'+s+'</span></div>','','stat')).join('')+'</div>'+
+ '<div class="columns"><section class="box focus">'+sectionTitle('Concursos em foco','jobs','Ver todos')+
+ (list.length?'<div class="focuslist">'+list.slice(0,4).map(j=>bt('open',badgeOrg(j)+'<div class="copy"><b>'+esc(j.title)+'</b><span>'+esc(j.org)+' · '+esc(j.regime)+' · '+esc(j.hours)+'</span></div><div class="pay"><b>'+amt(j.max)+'</b><span>'+(j.fit!=='Compatível'?j.fit==='Futuro'?'exige formação':'a verificar':j.max>=goal()?'atinge a meta':'mensal')+'</span></div>'+ic('ChevronRight',16),'','focusrow',j.id)).join('')+'</div>':empty())+'</section><section class="box dates">'+sectionTitle('Próximos prazos','agenda','Agenda')+agenda(4)+'</section></div>'+
+ '<div class="columns"><section class="box">'+sectionTitle('Salários por área','market','Mercado')+'<p class="sub">Médias CLT no Brasil · Base de dezembro de 2026</p>'+bars(data.market)+'</section><section class="box">'+sectionTitle('Formação','plan','Ver plano')+degree()+'<div class="line"></div>'+bt('courses','Comparar graduações '+ic('ArrowRight',16),'','wide')+'</section></div>'+footnote()
+}
+function footnote(){return '<div class="footnote">'+ic('RefreshCw',14)+' Última busca em '+dt(data.runs[0].day)+' · '+esc(data.runs[0].coverage)+'</div>'}
+function sectionTitle(t,k='',s=''){return '<div class="sectionTitle"><h2>'+t+'</h2>'+(k?bt(k,s+ic('ArrowUpRight',15),'','link'):'')+'</div>'}
+function badgeOrg(j){let c={USP:'usp','Coren-SP':'coren',CETESB:'cet',CDHU:'cdhu','PM-SP':'pm','SEDUC-SP':'sed','SME-SP':'sme','TJ-SP':'tj'}[j.org];return '<i class="org '+(c||'')+'">'+({usp:'USP',coren:ic('FileCheck2',22),cet:ic('Layers3',23),sed:ic('BookOpen',22),cdhu:'CDHU',pm:ic('ShieldCheck',23),sme:ic('School',22),tj:ic('Landmark',22)}[c]||ic('Building2',20))+'</i>'}
+function agenda(n){
+ let days=jobs().filter(j=>status(j)!=='Descartado'&&!j.suspended&&(!n||(above(j)&&j.fit!=='Incompatível'&&j.fit!=='Futuro')||tracked(j))).flatMap(j=>[[j.start,'Início das inscrições'],[j.end,'Fim das inscrições'],[j.test,'Prova prevista']].filter(([d,s])=>d&&(s==='Fim das inscrições'?active(j)&&!tracked(j):s==='Início das inscrições'?openStatus(j)==='Em breve':d.slice(0,10)>=today()&&(active(j)||tracked(j)))).map(([d,s])=>({j,d,s}))).sort((a,b)=>a.d.slice(0,10).localeCompare(b.d.slice(0,10))||score(a.j)-score(b.j)||a.d.localeCompare(b.d))
+ days=days.filter(({j,d,s},i)=>days.findIndex(x=>x.j.org===j.org&&x.s===s&&x.d===d&&(j.org==='SEDUC-SP'||j.id===x.j.id))===i)
+ return '<div class="events">'+(days.slice(0,n||100).map(({j,d,s})=>bt('open','<div class="cal"><b>'+d.slice(8,10)+'</b><small>'+months[Number(d.slice(5,7))-1]+'</small></div><div class="copy"><b>'+esc(j.org)+' · '+(s==='Prova prevista'?'Prova':s.startsWith('Início')?'Abertura':'Inscrições')+'</b><span>'+(n?esc(j.title):esc(j.title)+' · '+s+' · '+d.slice(0,4))+timed(d)+(s==='Prova prevista'&&j.period?' · '+esc(j.period):'')+'</span></div>'+(!n?dot(j.fit,flags[grades.indexOf(j.fit)]):''),'','event',j.id)).join('')||empty())+'</div>'
+}
+function empty(msg='Nenhum resultado com estes filtros.'){return '<div class="empty">'+ic('SearchX',25)+'<p>'+msg+'</p></div>'}
+function bars(arr){let max=Math.max(goal(),...arr.map(x=>x.value));return '<div class="bars">'+arr.map(v=>'<a href="'+safe(v.url)+'" target="_blank" rel="noopener noreferrer" title="Abrir fonte · '+v.hours+' h semanais"><span>'+esc(v.title)+'</span><div><i style="width:'+v.value*100/max+'%"></i><u style="left:'+goal()*100/max+'%"></u></div><b>'+amt(v.value)+'</b></a>').join('')+'<small><i></i> Meta de '+amt(goal())+' brutos/mês</small></div>'}
+function degree(){
+ const d=state.degree,n=state.goals.length,done=state.goals.filter(g=>g.done).length,fraction=d?Number(d.percent):n?Math.round(done*100/n):0
+ return '<div class="degree"><div class="ring" style="background:conic-gradient(#248971 '+fraction+'%,#ecf1ee 0)"><b>'+(d||n?fraction+'%':ic("GraduationCap",28))+'</b></div><div><b>'+(d?esc(d.title):n?done+' de '+n+' metas concluídas':'Monte seu plano')+'</b><p>'+(d?esc(d.credits):chosen().length+' de 2 cursos em comparação')+'</p><span>'+(d?esc(d.extra):'Registros deste navegador')+'</span></div></div>'
+}
+function label(t,s){return '<label><span>'+t+'</span>'+s+'</label>'}
+function searchbar(list){return '<div class="tools"><label class="search">'+ic('Search',17)+'<input id="query" aria-label="Pesquisar" placeholder="Buscar no painel" value="'+esc(query)+'"></label>'+list.map((l,i)=>'<select aria-label="'+l[0]+'" data-filter="'+i+'">'+options(l,filters[pg][i])+'</select>').join('')+bt('reset','','RotateCw','square','','aria-label="Limpar filtros" title="Limpar filtros"')+'</div><div id="results"></div>'}
+function clashes(){
+ let byDay={}
+ for(let j of jobs().filter(j=>j.test&&j.test>=today()&&(compatible(j)||tracked(j))&&status(j)!=='Descartado')){
+ let a=byDay[j.test]??=[];if(!a.some(o=>o.org===j.org&&o.title===j.title))a.push(j)}
+ return Object.entries(byDay).filter(([,a])=>a.length>1).map(([day,a])=>'<div class="clash">'+ic("CalendarClock",20)+'<div><b>Provas no mesmo dia · '+dt(day)+'</b><p>'+a.map(j=>esc(j.org)+' ('+esc(j.period||"turno a confirmar")+')').join(' e ')+'. Confira os locais e o tempo entre os portões.</p></div></div>').join('')
+}
+function jobPage(){
+ filters[pg]??=[...initial[pg]]
+ let track=pg==='track'
+ return '<div class="intro"><div><h2>'+(track?'Minhas candidaturas':'Oportunidades no setor público')+'</h2><p>'+(track?'Registre a etapa, a taxa e suas anotações. Tudo fica salvo neste navegador.':'São Paulo · Corte de R$ 2.500 brutos. Valores não publicados ficam sinalizados.')+'</p></div><div class="inline">'+bt('agenda','Agenda','CalendarDays','border')+bt('export','CSV','Download','border')+'</div></div>'+
+ clashes()+(track?'<div class="steps">'+[['Tenho interesse','Interesse'],['Inscrito','Inscrito'],['Prova feita','Prova feita'],['Aprovado','Aprovado'],['Convocado','Convocado']].map(([s,t])=>bt('step','<strong>'+jobs().filter(j=>status(j)===s).length+'</strong>'+t,'',filters.track[0]===s?'selected':'',s)).join('')+'</div>':'')+
+ searchbar(track?[['Todas as etapas',...statuses]]:[['Todos os vínculos',...new Set(jobs().map(x=>x.regime))],['Requisitos',...grades],['Abertas e futuras','Aberto','Em breve','Encerrado','Suspenso','Todas as datas'],['Acima de R$ 2.500','Atinge a meta','Qualquer salário'],['Prioridade','Prazo','Maior salário','Favoritos']])+
+ '<p class="hint">'+(track?'“Não informado” indica que ainda não há registro da sua decisão. Inscrições em duas modalidades do mesmo edital podem compartilhar a mesma taxa.':'“Compatível” indica escolaridade de nível médio na triagem inicial. Confira todos os requisitos antes de pagar. As duas modalidades de Física da SEDUC fazem parte do mesmo edital. Datas sem hora pedem conferência na banca.')+'</p>'+footnote()}
+function filtered(){
+ let f=filters[pg]||[], match=j=>plain([j.title,j.org,j.place,j.field,j.mode,j.regime,j.ref,j.req,j.work,j.action,mark(j).notes].join(' ')).includes(plain(query.trim()))
+ if(pg==='courses')return courses().filter(j=>match(j)&&!j.closed&&(f[0]==='Todos os formatos'||j.mode===(f[0]==='Somente EaD'?'EaD':f[0]))&&(f[1]===initial.courses[1]||j.field===f[1])&&(f[2]===initial.courses[2]||j.price!=null&&j.price<=(f[2]==='Até R$ 150'?150:budget()))&&(f[3]!=='Favoritos'||fav(j))).sort((a,b)=>f[3]==='Menor preço'?a.price-b.price:f[3]==='Menor duração'?(a.semesters||100)-(b.semesters||100):0)
+ return jobs().filter(j=>match(j)&&(pg==='track'?f[0]===initial.track[0]||status(j)===f[0]:(f[0]===initial.jobs[0]||f[0]===j.regime)&&(f[1]===initial.jobs[1]||f[1]===j.fit)&&(f[2]===initial.jobs[2]?active(j):f[2]==='Todas as datas'||f[2]===openStatus(j))&&(f[3]===initial.jobs[3]?above(j):f[3]==='Qualquer salário'||j.max>=goal())&&(f[4]!=='Favoritos'||fav(j)))).sort((a,b)=>f[4]==='Maior salário'?b.max-a.max:f[4]==='Prazo'?(a.end||'').localeCompare(b.end||''):score(a)-score(b))
+}
+function book(j){return bt('fav','','Bookmark','plain'+(fav(j)?' saved':''),j.id,'aria-label="Favoritar '+esc(j.title)+'" aria-pressed="'+fav(j)+'"')}
+function results(){if(!$('#results'))return
+ let arr=filtered(),track=pg==='track'
+ $('#results').innerHTML='<div class="count">'+arr.length+(arr.length===1?' resultado':' resultados')+'</div>'+(!arr.length?empty()+bt('reset','Limpar filtros','','border'):pg==='courses'?courseRows(arr):'<div class="tablewrap"><table><thead><tr><th>Cargo e órgão</th>'+(track?'<th>Etapa</th><th>Taxa</th><th>Prova</th><th>Registro</th>':'<th>Salário mensal</th><th>Inscrições</th><th>Requisitos</th><th>Etapa</th>')+'<th></th></tr></thead><tbody>'+arr.map(j=>'<tr data-act="open" data-id="'+esc(j.id)+'"><td>'+bt('open',badgeOrg(j)+'<div class="copy"><b>'+esc(j.title)+'</b><span>'+esc(j.org)+' · '+esc(j.regime)+'</span></div>','','job',j.id)+'</td>'+(track?'<td>'+stepper(j)+'</td><td>'+cash(j.fee)+'<small>'+esc(mark(j).fee||'Sem registro')+'</small></td><td>'+dt(j.test)+'<small>'+esc(j.period)+'</small></td><td><span class="note">'+esc(mark(j).notes||'Adicionar nota')+'</span></td>':'<td><b>'+cash(j.max)+'</b><small>'+((j.min&&j.min!==j.max)?'desde '+cash(j.min)+' · ':'')+esc(j.hours)+'</small></td><td>'+(openStatus(j)==='Em breve'?'Abre '+dt(j.start):dt(j.end))+'<small>'+openStatus(j)+timed(openStatus(j)==='Em breve'?j.start:j.end)+'</small></td><td>'+dot(j.fit,flags[grades.indexOf(j.fit)])+'</td><td>'+stepper(j)+'</td>')+'<td>'+book(j)+'</td></tr>').join('')+'</tbody></table></div>')}
+function stepper(j){return '<select aria-label="Etapa de '+esc(j.title)+'" data-step="'+esc(j.id)+'">'+options(statuses,status(j))+'</select>'}
+function coursePage(){
+ filters.courses??=[...initial.courses]
+ let arr=chosen(),total=arr.reduce((sum,j)=>sum+Number(j.price||0),0),rest=budget()-total
+ return '<div class="intro"><div><h2>Graduações e bolsas</h2><p>Compare até duas ofertas pelo custo mensal e pelo que acrescentam à sua formação.</p></div>'+bt('scholar','Bolsas e ENEM','Award','border')+'</div>'+
+ '<section class="compare"><div><small>Simulação mensal</small><h2>'+cash(total)+' <span>de '+amt(budget())+'</span></h2><progress max="'+budget()+'" value="'+total+'"></progress><p class="'+(rest<0?'danger':'')+'">'+(rest>=0?'Saldo de ':'Excede em ')+cash(Math.abs(rest))+' antes de taxas</p></div><div class="choices">'+([0,1].map(i=>arr[i]?bt('compare','<div><b>'+esc(arr[i].title)+'</b><small>'+esc(arr[i].org)+' · '+cash(arr[i].price)+'</small></div>'+ic('X',16),'','chosen',arr[i].id):'<div class="placeholder">'+ic('Plus',15)+' Escolha um curso abaixo</div>').join(''))+'</div></section>'+
+ '<p class="hint">Preços anunciados em cada consulta. Confirme mensalidades de 2027, polo, atividades presenciais, renovação e taxas. A licenciatura em Pedagogia aparece em “Semipresencial”. '+link('https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/decreto/d12456.htm','Decreto 12.456, arts. 9 e 12')+'</p>'+
+ searchbar([['Somente EaD','Semipresencial','Presencial','Todos os formatos'],['Todas as áreas',...new Set(courses().map(j=>j.field))],['Qualquer valor','Até R$ 150','No orçamento'],['Recomendação','Menor preço','Menor duração','Favoritos']])+footnote()
+}
+function courseRows(list){return '<div class="courseList">'+list.map(j=>'<article data-act="open" data-id="'+esc(j.id)+'"><i class="ico '+({Tecnologia:'blue',Arte:'gold',Ensino:'violet'}[j.field]||'teal')+'">'+ic(({Tecnologia:'Cpu',Arte:'PenTool',Ensino:'BookOpen'}[j.field]||'Database'),22)+'</i><div class="copy">'+bt('open',esc(j.title),'','textBtn',j.id)+'<span>'+esc(j.org)+' · '+esc(j.degree)+' · '+esc(j.mode)+' · '+(j.semesters?j.semesters+' semestres':'Duração a confirmar')+'</span><p>'+esc(j.work)+'</p></div><div class="pay"><b>'+cash(j.price)+'</b><small>por mês</small></div>'+bt('compare',mark(j).compare?'Comparando':'Comparar',mark(j).compare?'Check':'Plus',mark(j).compare?'selected':'border',j.id)+book(j)+'</article>').join('')+'</div>'}
+function market(){return '<div class="intro"><div><h2>Referências de renda</h2><p>Valores brutos mensais, sem projeção de salário individual. Clique nas barras para abrir as fontes.</p></div></div>'+
+ '<div class="box">'+sectionTitle('Média salarial no Brasil')+'<p class="sub">CLT · 12 meses até outubro de 2026 · Portal Salário com dados do CAGED</p>'+bars(data.market)+'<div class="line"></div><div class="tablewrap"><table><thead><tr><th>Ocupação</th><th>Média nacional</th><th>Horas / semana</th><th>Amostra</th><th>São Paulo capital</th></tr></thead><tbody>'+data.market.map((j,i)=>'<tr><td>'+link(j.url,esc(j.title))+'</td><td>'+cash(j.value)+'</td><td>'+j.hours+' h</td><td>'+j.sample.toLocaleString("pt-BR")+'</td><td>'+({1:link("https://www.salario.com.br/profissao/programador-de-sistemas-de-informacao-cbo-317110/sao-paulo-sp/","R$ 8.561,71 · 41 h"),3:link("https://www.salario.com.br/profissao/desenhista-industrial-grafico-designer-grafico-cbo-262410/sao-paulo-sp/","R$ 6.015,12 · 42 h")}[i]||'Sem recorte')+'</td></tr>').join('')+'</tbody></table></div><p class="hint">Amostras de admissões e desligamentos. Jornadas e níveis de experiência variam. Os dados não medem concursos nem renda de freelancers. Consulta de 19/12/2026.</p></div>'+
+ '<section class="box below">'+sectionTitle('Editais e meta de renda')+'<p class="sub">Maior jornada publicada de cada seleção aberta ou futura, inclusive as condicionadas a diploma ou lotação. A PM inclui adicionais.</p>'+bars(jobs().filter(j=>active(j)&&j.max&&safe(j.url)).map(j=>({...j,value:j.max,title:j.org+' · '+j.hours})).sort((a,b)=>b.value-a.value))+'</section>'}
+const milestones=[
+ ['Concursos','Conferir os próximos prazos','Compare o salário bruto, a jornada e o local. Verifique a escolaridade e os documentos exigidos antes de pagar uma taxa.'],
+ ['Estudos','Combinar trabalho e formação','Reserve os horários fixos de trabalho, aulas e deslocamentos. Confira os estágios e compromissos presenciais de cada semestre.'],
+ ['Graduações','Comparar duas opções','Considere mensalidade, possíveis reajustes e idas ao polo. Confira quais diplomas aparecem nos editais de interesse.'],
+ ['Pesquisa','Planejar uma entrega','Escolha um projeto de pesquisa ou de ensino. Defina o próximo resultado que pode ser apresentado e registre uma meta.']
+]
+function plan(){return '<div class="intro"><div><h2>Plano de carreira e formação</h2><p>Crie metas aqui ou importe o plano do Mac em Preferências.</p></div>'+bt('newgoal','Nova meta','Plus','border')+'</div><div class="columns"><div class="box timeline">'+sectionTitle('Trajetória proposta')+(state.formation||milestones).map(([d,t,p])=>'<article><small>'+esc(d)+'</small><h3>'+esc(t)+'</h3><p>'+esc(p)+'</p></article>').join('')+'</div><div><div class="box">'+sectionTitle('Formação')+degree()+'<p class="hint">Sua cópia pessoal fica salva somente neste navegador. Para transferir os dados, use a cópia JSON em Preferências.</p>'+bt("settings","Abrir preferências","Settings2","border")+'</div><div class="box below">'+sectionTitle('Minhas metas')+(state.goals.map((g,i)=>'<div class="goal">'+bt('checkgoal',esc(g.text),g.done?'CircleCheck':'CircleDashed',g.done?'done':'',i)+bt('editgoal','','Pencil','plain',i,'aria-label="Editar meta"')+'</div>').join('')||'<p>Adicione suas decisões e acompanhe o que já foi feito.</p>')+'<form id="notes">'+label('Notas pessoais','<textarea name="notes" rows="5">'+esc(state.notes)+'</textarea>')+'<button class="border">Salvar notas</button></form></div></div></div>'}
+function alerts(){return '<div class="intro"><div><h2>Busca diária</h2><p>Concursos em São Paulo e ofertas de graduação</p></div>'+bt('reload','Atualizar painel','RefreshCw','border')+'</div><div class="columns"><div class="box">'+sectionTitle('Histórico de buscas')+data.runs.map(r=>'<article class="log"><h3>'+short(r.day)+'</h3><p>'+esc(r.note)+'</p><p class="sub">'+esc(r.coverage)+'</p>'+[...new Set([...(r.new||[]),...(r.changes||[])])].map(id=>{let j=get(id);return j?bt("open",esc(j.org+' · '+j.title)+ic('ChevronRight',15),'','logline',id):''}).join('')+'</article>').join('')+'</div><div><div class="box">'+sectionTitle('Catálogo público')+dot('Atualização em '+dt(data.runs[0].day),'green')+'<p>As novas ofertas aparecem depois de cada publicação. Consulte o edital antes de se inscrever.</p><p>Suas marcações ficam neste navegador. Faça uma cópia em Preferências antes de mudar de aparelho ou limpar os dados do site.</p></div><div class="box below">'+sectionTitle('Prazos','agenda','Todos')+agenda(3)+'</div></div></div>'}
+function settings(){return '<div class="columns"><section class="box">'+sectionTitle('Critérios pessoais')+'<form id="prefs">'+label('Meta mensal bruta em reais','<input name="target" type="number" min="1" max="1000000" required value="'+goal()+'">')+label('Teto mensal para graduações em reais','<input name="limit" type="number" min="1" max="100000" required value="'+budget()+'">')+label('Minhas observações sobre a busca','<textarea rows="3" name="credentials" placeholder="Informe somente critérios de formação e localidade">'+esc(state.settings.credentials||'')+'</textarea>')+'<button class="primary">Salvar critérios</button></form></section><div><div class="box">'+sectionTitle('Seus dados')+'<p>Inscrições, metas e notas ficam neste navegador. A cópia JSON serve para transferir seus dados entre aparelhos. Se importar o arquivo do Mac, ele também traz o plano de formação. Não há sincronização automática.</p>'+bt('backup','Baixar cópia dos registros','Download','border')+bt('loadBackup','Importar cópia JSON','FileDown','border')+'<input type="file" accept=".json,application/json" id="backupFile" class="backupFile"><p class="hint">O arquivo JSON inclui suas notas pessoais. Guarde-o em local privado.</p>'+bt('exportAll','Exportar concursos em CSV','FileDown','border')+'</div><div class="box below">'+sectionTitle('Fontes e limites')+'<p>Datas e preços têm data de consulta. Confirme os documentos, o polo e as condições antes de qualquer pagamento. Não há inscrições ou compras automáticas.</p>'+link('https://emec.mec.gov.br/','Cadastro e-MEC')+' · '+link('https://imagens.usp.br/praca-do-relogio/','Referência da ilustração')+' · '+link(new URL('lucide.txt',location.href).href,'Ícones Lucide')+'</div></div></div>'}
+function show(t,html,over='Horizonte'){
+ document.body.append($('#toast'));dlg.innerHTML='<div class="modalHead"><div><small>'+esc(over)+'</small><h2>'+esc(t)+'</h2></div>'+bt('close','','X','square','','aria-label="Fechar"')+'</div><div class="modalBody">'+html+'</div>';if(!dlg.open)dlg.showModal();dlg.scrollTop=0
+}
+function get(id){return [...jobs(),...courses()].find(x=>x.id===id)}
+function info(h,p){return '<h3>'+esc(h)+'</h3><p>'+esc(p)+'</p>'}
+function detail(j){
+ if(!j)return
+ const job=!!j.regime,m=mark(j),pairs=job?[['Remuneração',wage(j,true)],['Jornada',j.hours],['Período',dt(j.start)+' a '+dt(j.end)+timed(j.end)],['Taxa',cash(j.fee)],['Vagas',j.places],['Prova prevista',dt(j.test)+(j.period?' · '+j.period:'')]]:[['Preço mensal anunciado',cash(j.price)],['Duração',j.semesters?j.semesters+' semestres':'A confirmar'],['Formato',j.mode],['Grau',j.degree]]
+ show(j.title,'<div class="inline">'+(job?dot(j.fit,flags[grades.indexOf(j.fit)])+dot(openStatus(j))+dot(j.regime):dot(j.field,'green')+bt('compare',m.compare?'Retirar da comparação':'Comparar',m.compare?'Check':'Plus','border',j.id))+book(j)+'</div><p>'+esc([j.ref,j.place].filter(Boolean).join(' · '))+'</p><div class="details">'+pairs.map(([h,v])=>'<div><small>'+h+'</small><b>'+esc(v)+'</b></div>').join('')+'</div>'+
+ (job?info('Requisitos',j.req):'')+info(job?'O que você faria':'Conexão com seu plano',j.work)+info('Antes de decidir',j.action)+
+ '<div class="inline">'+link(j.url,job?'Ver edital ou fonte':'Ver oferta','primary')+(j.amend?link(j.amend,'Retificação','border'):'')+(job?link(j.apply,'Página da seleção','border'):'')+'</div><p class="sub">Conferência em '+dt(j.checked)+' · '+(j.kind?'Registro manual':'Catálogo público')+'</p>'+
+ '<form id="detail" data-id="'+esc(j.id)+'">'+(job?'<div class="formGrid">'+label('Minha etapa',opt('status',statuses,status(j)))+label('Pagamento',opt('fee',['Sem registro','Pendente','Pago','Isenção solicitada','Isento','Sem taxa'],m.fee))+'</div>':label('Situação',opt('status',['Pesquisando','Pedir cotação','Cotação recebida','Matriculado','Descartado'],m.status)))+
+ label('Anotações','<textarea rows="3" name="notes" placeholder="Documentos, contatos e próximos passos">'+esc(m.notes)+'</textarea>')+'<div class="inline"><button class="primary">Salvar acompanhamento</button>'+(j.kind?bt('edit','Editar cadastro','Pencil','border',j.id):'')+'</div></form>',j.org)
+}
+function scholar(){show('Bolsas e condições',info('Gran Faculdade','Aceita edições desde 2009. O percentual de 2027 não está confirmado. Compare a bolsa do ENEM com o preço promocional direto.')+link('https://faculdade.grancursosonline.com.br/formas-de-ingresso/enem/','Ingresso pelo ENEM')+info('Quero Bolsa e Educa Mais Brasil','Peça o valor total em seis meses. Inclua a assinatura, eventual manutenção, ida ao polo e renovação. No Educa Mais a renovação é semestral.')+link('https://querobolsa.com.br/central-de-ajuda/financeiro-e-regras/pagamento-assinatura-manutencao-desconto','Regras do Quero Bolsa')+' · '+link('https://www.educamaisbrasil.com.br/taxa-de-manutencao','Educa Mais')+info('Filtros importantes','O ProUni não permite a concessão a matriculado em instituição pública gratuita. A oferta da Cruzeiro do Sul com desconto de 25% pelo ENEM em 2027/1 é presencial, fora do filtro. A legislação prevê atividades presenciais inclusive no EaD. Confirme o polo e sua frequência.')+link('https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2022/lei/l14350.htm','Lei 14.350')+' · '+link('https://www.cruzeirodosulvirtual.com.br/wp-content/uploads/2026/10/Regulamento-Descontos-Comerciais-27.1.pdf','Regulamento 2027/1')+' · '+link('https://emec.mec.gov.br/','e-MEC'))}
+function addForm(kind,j={}){
+ let job=kind==='job',field=(k,t,type='text',required=false)=>label(t,'<input name="'+k+'" type="'+type+'" value="'+esc(j[k]||'')+'" '+(required?'required ':'')+(type==='number'?'step="0.01" min="0"':'')+'>')
+ show((j.id?'Editar ':'Adicionar ')+(job?'concurso':'graduação'),'<form id="create" data-kind="'+kind+'" data-id="'+esc(j.id)+'">'+field('title',job?'Cargo':'Curso','text',true)+'<div class="formGrid">'+field('org','Instituição','text',true)+field('place','Local ou polo')+(job?
+ label('Vínculo',opt('regime',['Efetivo','CLT','Temporário','Militar','Outro'],j.regime))+label('Requisitos',opt('fit',['Verificar',...grades.filter(s=>s!=='Verificar')],j.fit))+field('max','Salário bruto (R$)','number')+field('hours','Jornada')+field('start','Início','date')+field('end','Fim da inscrição','date',true)+field('test','Prova','date')+field('fee','Taxa (R$)','number')+field('places','Vagas')+field('ref','Edital'):
+ label('Formato',opt('mode',['EaD','Semipresencial','Presencial'],j.mode))+label('Área',opt('field',['Ensino','Tecnologia','Dados','Arte','Outra'],j.field))+field('price','Mensalidade (R$)','number',true)+field('semesters','Duração em semestres','number')+field('degree','Grau'))+'</div>'+field('url','Link da fonte','url')+(job?field('req','Requisitos do edital')+field('apply','Página da seleção','url'):'')+field('work',job?'Atividades':'Conteúdo')+field('action','O que verificar')+'<button class="primary">Salvar cadastro</button></form>')
+}
+function goalForm(id){show('Meta pessoal','<form id="goal" data-id="'+id+'">'+label('O que você quer alcançar?','<textarea name="text" required maxlength="500" rows="4">'+esc(state.goals[id]?.text)+'</textarea>')+'<button class="primary">Salvar meta</button></form>')}
+function download(name,s,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)}
+function csv(list){
+ let line=['Instituição','Cargo','Vínculo','Local','Salário mínimo','Salário máximo','Horas','Vagas','Requisitos','Início','Fim','Prova','Turno','Taxa','Etapa','Pagamento','Notas','Fonte']
+ let values=[line,...list.map(j=>[j.org,j.title,j.regime,j.place,j.min,j.max,j.hours,j.places,j.req,j.start,j.end,j.test,j.period,j.fee,status(j),mark(j).fee,mark(j).notes,j.url])]
+ download('concursos-'+today()+'.csv','\ufeff'+values.map(arr=>arr.map(v=>'"'+String(typeof v==='number'?String(v).replace('.',','):v??'').replace(/^([\s]*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(';')).join('\r\n'),'text/csv;charset=utf-8')
+}
+function globalSearch(value){let a=[...jobs(),...courses()].filter(j=>plain([j.title,j.org,j.ref,j.place,j.work,j.field,j.regime].join(' ')).includes(plain(value)))
+ $('#hits').innerHTML=a.map(j=>bt('open',ic(j.regime?'Landmark':'GraduationCap')+'<div class="copy"><b>'+esc(j.title)+'</b><span>'+esc(j.org)+' · '+esc(j.mode||openStatus(j))+'</span></div>'+ic('ChevronRight',16),'','logline',j.id)).join('')||empty()}
+function updateMark(id,v,msg,cb){return save(s=>{s.marks[id]={...s.marks[id],...v,updated:today()}},msg,cb)}
+document.addEventListener('click',async e=>{
+ if(e.target===dlg){let b=dlg.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)dlg.close();return}
+ if(e.target.closest('nav a')){root.classList.remove('mobileOpen');if(e.target.closest('a').hash==='#alerts')save(s=>s.settings.read=data.runs[0].day,'Histórico consultado')}if(e.target.closest('input,select,option,textarea,a'))return
+ let b=e.target.closest('[data-act]');if(!b)return
+ let {act:a,id}=b.dataset,j=get(id)
+ if(a==='alerts'){go('alerts');if(state.settings.read!==data.runs[0].day)await save(s=>s.settings.read=data.runs[0].day,'Histórico consultado');return}
+ if(nav.some(n=>n[0]===a)){let f=initial[a]?[...initial[a]]:null;if(a==='jobs'&&b.classList.contains('stat'))f[2]='Aberto';if(a==='courses'&&b.classList.contains('stat'))f[2]='No orçamento';go(a,f);return}
+ if(a==='menu'){root.classList.toggle('mobileOpen');return}
+ if(a==='close')dlg.close()
+ if(a==='open')detail(j)
+ if(a==='eligible'){let f=[...initial.jobs];f[1]='Compatível';go('jobs',f)}
+ if(a==='reset'){filters[pg]=[...initial[pg]];query='';render()}
+ if(a==='step'){filters.track=[filters.track[0]===id?initial.track[0]:id];render()}
+ if(a==='add')show('Adicionar ao painel','<div class="add">'+bt('newjob','Concurso ou processo seletivo','Landmark','border')+bt('newcourse','Graduação ou bolsa','GraduationCap','border')+bt('newgoal','Meta pessoal','ListChecks','border')+'</div>')
+ if(a==='newjob')addForm('job')
+ if(a==='newcourse')addForm('course')
+ if(a==='edit')addForm(j.kind,j)
+ if(a==='newgoal')goalForm('')
+ if(a==='editgoal')goalForm(id)
+ if(a==='checkgoal')save(s=>s.goals[id].done=!s.goals[id].done)
+ if(a==='scholar')scholar()
+ if(a==='export'||a==='exportAll')csv(a==='export'?filtered():jobs())
+ if(a==='backup')download('horizonte-'+today()+'.json',JSON.stringify({state,formation:state.formation,degree:state.degree},null,2),'application/json')
+ if(a==='loadBackup')$('#backupFile').click()
+ if(a==='confirmImport'&&pendingImport)await save(s=>{delete s.formation;delete s.degree;Object.assign(s,pendingImport)},'Cópia importada neste navegador',()=>{pendingImport=null;dlg.close()})
+ if(a==='agenda')show('Agenda de seleções',clashes()+'<p>Horário de Brasília · Datas previstas conforme as fontes. Confirme eventuais retificações.</p>'+agenda())
+ if(a==='fav'||a==='compare'){
+   if(a==='compare'&&!mark(j).compare&&chosen().length>=2){notify('Retire um dos dois cursos antes de adicionar outro.');return}
+   const before=dlg.open?Object.fromEntries(new FormData($('#detail'))):{}
+   await updateMark(id,a==='fav'?{fav:!fav(j)}:{compare:!mark(j).compare},'Painel atualizado',()=>{if(dlg.open){detail(j);for(let [k,v] of Object.entries(before))$('#detail').elements[k].value=v}})
+ }
+ if(a==='reload'){try{let fresh=await getData(true);data=fresh.catalog;state=fresh.state;render();notify('Catálogo atualizado')}catch{notify('Não foi possível atualizar.')}}
+ if(a==='search'){show('Pesquisar no painel','<label class="search">'+ic('Search')+'<input id="global" placeholder="Buscar concursos, instituições e cursos"></label><div id="hits"></div>');globalSearch('');$('#global').focus()}
+})
+document.addEventListener('input',e=>{let el=e.target;if(el.id==='query'){query=el.value;results()}if(el.id==='global')globalSearch(el.value)})
+document.addEventListener('change',e=>{let el=e.target;if(el.dataset.filter!=null){filters[pg][el.dataset.filter]=el.value;render()}if(el.dataset.step)updateMark(el.dataset.step,{status:el.value},'Etapa atualizada')})
+document.addEventListener('submit',e=>{
+ e.preventDefault()
+ let f=e.target,v=Object.fromEntries(new FormData(f)),id=f.dataset.id
+ if(f.id==='detail')updateMark(id,v,'Acompanhamento salvo',()=>dlg.close())
+ if(f.id==='notes')save(s=>s.notes=v.notes)
+ if(f.id==='prefs')save(s=>Object.assign(s.settings,{...v,target:+v.target,limit:+v.limit}))
+ if(f.id==='goal')save(s=>{if(id==='')s.goals.push({text:v.text,done:false});else s.goals[id].text=v.text},'Meta salva',()=>go('plan'))
+ if(f.id==='create'){
+   if(v.start&&v.end&&v.end<v.start){notify('O fim deve ser posterior ao início.');return}
+   if([v.url,v.apply].some(url=>url&&!safe(url))){notify('Use links HTTP ou HTTPS.');return}
+   for(let k of ['max','price','semesters','fee'])if(k in v)v[k]=v[k]===''?null:+v[k]
+   let obj={...v,id:id||'manual-'+crypto.randomUUID(),kind:f.dataset.kind,checked:today(),min:v.max}
+   save(s=>{if(id)s.custom=s.custom.map(j=>j.id===id?obj:j);else s.custom.unshift(obj)},'Cadastro salvo',()=>{let k=obj.kind==='job'?'jobs':'courses',f=[...initial[k]];if(k==='jobs'){f[2]='Todas as datas';f[3]='Qualquer salário'}else f[0]='Todos os formatos';go(k,f);detail(obj)})
+ }
+})
+window.addEventListener('hashchange',()=>{root.classList.remove('mobileOpen');query='';render();window.scrollTo(0,0)})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')root.classList.remove('mobileOpen');if(e.key==='k'&&(e.ctrlKey||e.metaKey)&&!dlg.open){e.preventDefault();$('[data-act="search"]').click()}})
+async function boot(){
+ try{let v=await getData();state=v.state;data=v.catalog;render()
+ setInterval(async()=>{if(saving||dlg.open||document.hidden||document.activeElement?.matches('input,select,textarea'))return
+ try{let r=await getData();if(!saving&&!dlg.open&&(state.version!==r.state.version||JSON.stringify(data)!==JSON.stringify(r.catalog)||['home','jobs'].includes(pg))){data=r.catalog;state=r.state;render()}}catch{}},60000)
+ }catch(err){console.error(err);root.innerHTML='<div class="box">Verifique a conexão e a permissão de armazenamento do navegador. <a href="./">Tentar de novo</a></div>'}}
+boot()

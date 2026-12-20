@@ -1560,6 +1560,13 @@
   ],
   "runs": [
     {
+      "day": "2026-12-20",
+      "note": "Sem novas oportunidades ou alterações confirmadas nesta revisão.",
+      "coverage": "Cobertura parcial · radar acadêmico",
+      "new": [],
+      "changes": []
+    },
+    {
       "day": "2026-12-19",
       "note": "Catálogo inicial com 12 cargos e 8 graduações. CETESB e Coren-SP têm provas em 07/03/2027. Confira o turno e os locais antes da inscrição. Graduações ampliadas com 44 fichas individuais do Quero Bolsa e 7 opções diretas. Preços sujeitos a condições.",
       "coverage": "Fuvest, FCC, Quadrix, Vunesp, SEDUC-SP, SME e TJ-SP · Quero Bolsa, UNINOVE, UNIP e Anhanguera",

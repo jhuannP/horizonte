@@ -22,3 +22,78 @@ dialog{max-height:100dvh;height:100%;width:min(540px,100%);max-width:100%;color:
 .backupFile{display:none}
 @media(max-width:680px){form input,form textarea,form select,.search input,.tools select{font-size:16px}aside{height:100dvh;overflow-y:auto}main{padding-bottom:env(safe-area-inset-bottom)}.tablewrap:has(.job) tr{grid-template-columns:repeat(2,minmax(0,1fr))}.tablewrap:has(.job) td{min-width:0}.job{max-width:100%}.job .copy{min-width:0}.job .copy>*{white-space:normal}.steps{max-width:100%;overflow-x:auto}.topnote{font-size:12px}.choices button{min-width:0}}
 @media(max-width:350px){.stat .ico{display:none}.stat span{font-size:11px}.stats .stat{padding-left:16px}.banner{padding:16px}.salary{font-size:30px}.courseList article .copy{flex-basis:68%}.courseList article .copy p{margin-left:0}.intro{flex-wrap:wrap}.actions{gap:1px}h1{font-size:17px}}
+/* Graduações */
+.offerIntro{margin-bottom:16px}
+.courseTools{margin:16px 0 0}
+.shortcuts,.finder,.advanced>div{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.shortcuts{margin-bottom:14px}
+.shortcuts button{font-size:13px;border-radius:20px;border:1px solid #cfded9;background:#fff;color:#304c46;padding:8px 13px;gap:7px;min-height:38px;white-space:nowrap}
+.shortcuts button:hover{border-color:#4d9580}
+.shortcuts span{opacity:.77;font-size:12px}
+.shortcuts button.active{background:var(--main);color:white;border-color:var(--main)}
+.finder{display:grid;grid-template-columns:minmax(180px,2fr) 1.4fr 1.1fr 1.15fr 1.15fr 40px}
+.finder select,.advanced select,.finder .search{font-size:13px;width:100%;min-width:0;height:41px}
+.finder .search input{width:50px}
+.advanced summary{cursor:pointer;color:var(--main);font-size:13px;display:flex;gap:7px;align-items:center;width:fit-content;padding:12px 0 4px;font-weight:540}
+.advanced summary::-webkit-details-marker{display:none}
+.advanced[open] summary svg:last-child{transform:rotate(180deg)}
+.advanced>div{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:8px 0 12px}
+.courseTools .applied{color:var(--main);border-color:#87b8a5}
+.offers{margin-bottom:15px}
+.courseList.offers article{display:grid;grid-template-columns:minmax(0,1fr) minmax(108px,auto) auto 35px;align-items:center;gap:20px;padding:19px 22px;cursor:pointer}
+.offers .textBtn{font-size:17px;color:var(--ink);font-weight:620;line-height:1.3;margin:5px 0}
+.offerIssuer,.offerPlace{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:13px}
+.offerIssuer b{color:#18604e;font-weight:620;letter-spacing:0}
+.offerIssuer span{font-size:11px;font-weight:560;padding:2px 7px;border-radius:5px}
+.offerIssuer .qb{background:#eaf0fd;color:#2955a2}
+.offerIssuer .direct{background:#e5f5ed;color:#12624b}
+.offerMeta,.offerPlace,.offers .pay small{color:#53696a;font-size:12.5px}
+.offerPlace{gap:4px;margin-top:5px}
+.offers .pay{text-align:right;margin:0}
+.offers .pay b{font-weight:650;letter-spacing:-.03em;font-size:20px;margin-top:4px}
+.offers .pay .condition{color:#89570c;font-size:12px}
+.offerAction{display:flex;flex-direction:column;gap:9px;align-items:center}
+.offerAction button{width:100%;min-width:124px}
+.offerLink{font-size:13px;min-height:26px}
+.offers article>.plain{width:35px;height:40px}
+.rateWarn{margin-top:6px;font-size:13px;color:#825419}
+.courseTools+#results>.count{margin-top:7px}
+.offerIntro+.compare{flex-wrap:wrap}
+.offerIntro+.compare .choices,.offerIntro+.compare .chosen,.offerIntro+.compare .placeholder{min-width:0}
+@media(max-width:1090px){
+.finder{grid-template-columns:1fr 1fr 1fr}
+.advanced>div{grid-template-columns:repeat(3,minmax(0,1fr))}
+.courseList.offers article{gap:12px;padding:16px}
+}
+@media(max-width:740px){
+.courseList.offers article{grid-template-columns:minmax(0,1fr) auto;position:relative;gap:11px 8px;padding:17px 15px}
+.offers .courseCopy{grid-column:1/-1;padding-right:26px}
+.offers article>.plain{position:absolute;top:6px;right:6px}
+.offers .pay{text-align:left;min-width:0;margin:0}
+.offerAction{flex-direction:row-reverse;gap:12px;justify-content:flex-start}
+.offerAction button{width:auto;min-width:0;padding:0 9px;gap:4px}
+.offers .pay b{font-size:17px}
+.offers .pay small{font-size:11.5px}
+.offerIntro{display:block}.offerIntro button{margin-top:9px}
+.offerIntro h2{font-size:21px}
+.offerIntro p{font-size:13px}
+.offerLink{font-size:12.5px;min-height:40px}
+.shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:11px}
+.shortcuts button{padding:6px 2px;font-size:12px;gap:4px}
+.shortcuts span{font-size:11px}
+.finder,.advanced>div{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.finder .search{grid-column:1/-1;padding-right:44px}
+.finder{position:relative}
+.finder>.square{position:absolute;top:2px;right:3px;height:37px;width:37px;border:none;background:transparent}
+.finder .search input{font-size:16px}
+.finder select,.advanced select{padding:7px 5px;font-size:13px}
+.offerIntro+.compare{padding:14px}
+.offerIntro+.compare .choices{margin-top:9px;gap:6px}
+.offerIntro+.compare .chosen{padding:7px 10px}
+.offerIntro+.compare .placeholder{display:none}
+}
+@media(max-width:375px){
+.shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}
+.offerAction{flex-direction:column;gap:2px;align-items:stretch}
+.offerLink{min-height:30px;justify-content:center}
+}
